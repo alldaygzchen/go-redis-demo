@@ -1,0 +1,59 @@
+version: "3.8"
+
+services:
+  # Primary Go application
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    depends_on:
+      - redis-cache
+      - redis-redlock
+      - redis-pubsub
+      - redis-ratelimit
+      - redis-session
+      - redis-queue
+      - redis-leaderboard
+      - redis-stream
+    environment:
+      - REDIS_CACHE_ADDR=redis-cache:6379
+      - REDIS_REDLOCK_ADDR=redis-redlock:6379
+      - REDIS_PUBSUB_ADDR=redis-pubsub:6379
+      - REDIS_RATELIMIT_ADDR=redis-ratelimit:6379
+      - REDIS_SESSION_ADDR=redis-session:6379
+      - REDIS_QUEUE_ADDR=redis-queue:6379
+      - REDIS_LEADERBOARD_ADDR=redis-leaderboard:6379
+      - REDIS_STREAM_ADDR=redis-stream:6379
+
+  # Dedicated Redis instances
+  redis-cache:
+    image: redis:7-alpine
+    ports: ["6380:6379"]
+
+  redis-redlock:
+    image: redis:7-alpine
+    ports: ["6381:6379"]
+
+  redis-pubsub:
+    image: redis:7-alpine
+    ports: ["6382:6379"]
+
+  redis-ratelimit:
+    image: redis:7-alpine
+    ports: ["6383:6379"]
+
+  redis-session:
+    image: redis:7-alpine
+    ports: ["6384:6379"]
+
+  redis-queue:
+    image: redis:7-alpine
+    ports: ["6385:6379"]
+
+  redis-leaderboard:
+    image: redis:7-alpine
+    ports: ["6386:6379"]
+
+  redis-stream:
+    image: redis:7-alpine
+    ports: ["6387:6379"]
