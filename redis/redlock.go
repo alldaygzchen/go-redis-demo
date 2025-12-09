@@ -16,6 +16,8 @@ func NewRedlockService(clients []*redis.Client) *RedlockService {
 }
 
 func (r *RedlockService) Lock(ctx context.Context, resource, lockID string, ttl time.Duration) (bool, error) {
+	
+	// set if not exists
 	for _, client := range r.clients {
 		ok, err := client.SetNX(ctx, resource, lockID, ttl).Result()
 		if err != nil {

@@ -24,3 +24,5 @@ background worker uses ctx := context.Background()
 
 it is better to consider graceful shutdown-aware worker pool instead of raw goroutines
 No lost work on shutdown.
+
+websocket or sse

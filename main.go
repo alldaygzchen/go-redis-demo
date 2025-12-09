@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"time"
 
@@ -58,9 +60,14 @@ func main() {
 	}
 
 	// Start background workers
+	go app.pubsub.StartSubscriber(ctx,"notifications", "alerts")
+	
+	// queue
 	go app.queue.StartWorker()
-	go app.pubsub.StartSubscriber(ctx)
-	go app.stream.StartConsumer(ctx)
+	
+	// stream
+	go app.stream.StartConsumer(ctx, "events")
+	go app.stream.StartConsumer(ctx, "user-activity")
 
 	// Setup Gin
 	r := gin.Default()
@@ -69,11 +76,16 @@ func main() {
 	r.POST("/cache", app.setCache)
 	r.GET("/cache/:key", app.getCache)
 
+	r.GET("/leaderboard", app.getLeaderboard)
+	r.POST("/leaderboard", app.updateLeaderboard)
+
+	r.POST("/publish", app.publishMessage)
+	
+	
 	r.POST("/lock", app.acquireLock)
 	r.POST("/unlock", app.releaseLock)
 
-	r.POST("/publish", app.publishMessage)
-	r.GET("/subscribe", app.subscribeEndpoint) // SSE for demo
+	// r.GET("/subscribe", app.subscribeEndpoint) // SSE for demo
 
 	r.GET("/rate-limited", app.rateLimitedHandler)
 
@@ -81,8 +93,7 @@ func main() {
 	r.GET("/session/:id", app.getSession)
 
 	r.POST("/job", app.enqueueJob)
-	r.GET("/leaderboard", app.getLeaderboard)
-	r.POST("/leaderboard", app.updateLeaderboard)
+
 
 	r.POST("/stream", app.produceStream)
 	r.GET("/stream", app.consumeStream) // SSE for demo
@@ -198,12 +209,104 @@ func (a *App) produceStream(c *gin.Context) {
 	c.JSON(200, gin.H{"status": "produced"})
 }
 
-// SSE endpoints for real-time demo (simplified)
-func (a *App) subscribeEndpoint(c *gin.Context) {
-	// In practice, use WebSockets or proper SSE
-	c.String(200, "Use WebSocket for real PubSub")
+func (a *App) consumeStream(c *gin.Context) {
+	c.Writer.Header().Set("Content-Type", "text/event-stream")
+	c.Writer.Header().Set("Cache-Control", "no-cache")
+	c.Writer.Header().Set("Connection", "keep-alive")
+	c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
+
+	streamName := c.DefaultQuery("stream", "events")
+	ctx := c.Request.Context()
+	lastID := "$"
+
+	for {
+		select {
+		case <-ctx.Done():
+			log.Println("Client disconnected")
+			return
+		default:
+		}
+
+		// Block for up to 30 seconds waiting for a message
+		streams, err := a.stream.Consume(ctx, streamName, lastID, 30*time.Second)
+
+		if err != nil {
+			// The go-redis client uses redis.Nil to indicate a timeout on a blocking command.
+			// In this case, redisClient is the alias for "github.com/go-redis/redis/v8".
+			if err == redisClient.Nil {
+				// Timeout (no message in 30s) – send heartbeat to keep connection alive
+				// This prevents the client or any intermediate proxies from closing the connection.
+				c.SSEvent("ping", "keep-alive")
+				c.Writer.Flush()
+				continue
+			}
+			log.Printf("Redis error: %v", err)
+			time.Sleep(time.Second)
+			continue
+		}
+
+		// Process the message(s)
+		for _, msg := range streams[0].Messages {
+			lastID = msg.ID // move forward
+
+			event := msg.Values["event"].(string)
+			data := msg.Values["data"].(string)
+
+			// Send as SSE event
+			c.SSEvent(event, data)
+			c.Writer.Flush() // critical: push to client immediately
+		}
+	}	
 }
 
-func (a *App) consumeStream(c *gin.Context) {
-	c.String(200, "Stream consumption running in background")
+// pub sub
+func (a *App) subscribeEndpoint(c *gin.Context) {
+	
+	channel := c.Query("channel")
+	if channel == "" {
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing 'channel' query parameter"})
+		return
+	}
+
+	c.Writer.Header().Set("Content-Type", "text/event-stream")
+	c.Writer.Header().Set("Cache-Control", "no-cache")
+	c.Writer.Header().Set("Connection", "keep-alive")
+	c.Writer.Header().Set("Access-Control-Allow-Origin", "*") 
+
+	ctx := c.Request.Context()
+	pubsub := a.pubsub.Subscribe(ctx, channel)
+	defer pubsub.Close()
+
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+
+	// Start a goroutine to handle periodic pings
+	done := make(chan bool)
+	go func() {
+		for {
+			select {
+			case <-ticker.C:
+				// Send SSE comment (ignored by clients but keeps connection alive)
+				fmt.Fprintf(c.Writer, ":%s\n\n", "ping")
+				c.Writer.Flush()
+			case <-done:
+				return
+			}
+		}
+	}()
+
+	// Listen for messages
+	for {
+		select {
+		case <-ctx.Done():
+			// Client disconnected
+			close(done)
+			return
+		case msg := <-pubsub.Channel():
+			// Format as SSE data message
+			fmt.Fprintf(c.Writer, "data: %s\n\n", msg.Payload)
+			c.Writer.Flush()
+		}
+	}
+
 }

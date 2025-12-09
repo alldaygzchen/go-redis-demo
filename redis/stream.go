@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"log"
+	"time"
 
 	"github.com/go-redis/redis/v8"
 )
@@ -26,16 +27,28 @@ func (s *StreamService) Produce(ctx context.Context, stream, event, data string)
 	return err
 }
 
-func (s *StreamService) StartConsumer(ctx context.Context) {
+// Consume reads a single message from a stream, blocking for a certain duration.
+// It's suitable for use cases like Server-Sent Events (SSE).
+func (s *StreamService) Consume(ctx context.Context, streamName, lastID string, block time.Duration) ([]redis.XStream, error) {
+	return s.client.XRead(ctx, &redis.XReadArgs{
+		Streams: []string{streamName, lastID},
+		Count:   1,
+		Block:   block,
+	}).Result()
+}
+
+func (s *StreamService) StartConsumer(ctx context.Context, streamName string) {
+	lastID := "$"
 	for {
 		streams, err := s.client.XRead(ctx, &redis.XReadArgs{
-			Streams: []string{"events", "0"},
+			Streams: []string{streamName, lastID},
 			Count:   1,
 			Block:   0,
 		}).Result()
 
 		if err != nil {
 			log.Printf("Stream error: %v", err)
+			time.Sleep(time.Second)
 			continue
 		}
 

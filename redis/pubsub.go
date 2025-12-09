@@ -19,12 +19,15 @@ func (p *PubSubService) Publish(ctx context.Context, channel, message string) er
 	return p.client.Publish(ctx, channel, message).Err()
 }
 
-func (p *PubSubService) StartSubscriber(ctx context.Context) {
-	pubsub := p.client.Subscribe(ctx, "notifications")
+func (p *PubSubService) Subscribe(ctx context.Context, channels ...string) *redis.PubSub {
+	return p.client.Subscribe(ctx, channels...)
+}
+
+func (p *PubSubService) StartSubscriber(ctx context.Context, channels ...string) {
+	pubsub := p.client.Subscribe(ctx, channels...)
 	defer pubsub.Close()
 
-	ch := pubsub.Channel()
-	for msg := range ch {
+	for msg := range pubsub.Channel(){
 		log.Printf("PubSub Received: %s - %s", msg.Channel, msg.Payload)
 	}
 }
